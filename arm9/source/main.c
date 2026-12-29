@@ -41,6 +41,16 @@ int clamp(int val, int min, int max) { return val < min ? min : (val > max ? max
 static u16 *s_subGfx;    // bottom-screen bitmap, drawn by the ui* helpers
 static Camera s_camera;  // currently active camera
 static bool s_videoMode; // camera screen: photo vs video mode
+// Console without a top screen: the physical bottom screen shows either the
+// picture (main engine) or the menu (sub engine).
+static bool s_showMenu;
+static void showMenu(bool menu) {
+	s_showMenu = menu;
+	if(menu)
+		lcdMainOnTop(); // sub engine (menu) goes to the bottom screen
+	else
+		lcdMainOnBottom(); // picture goes to the bottom screen
+}
 static const unsigned s_shutterLines[] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 640};
 #define SHUTTER_COUNT (sizeof(s_shutterLines) / sizeof(s_shutterLines[0]))
 static unsigned s_shutter;
@@ -837,7 +847,7 @@ static void recordVideo(u16 *gfx, int num) {
 		if(keysDown() & KEY_TOUCH) {
 			touchPosition touch;
 			touchRead(&touch);
-			if(uiCameraTap(touch.px, touch.py, true) == KEY_L)
+			if(s_showMenu && uiCameraTap(touch.px, touch.py, true) == KEY_L)
 				stop = true;
 		}
 		if(keysDown() & (KEY_L | KEY_R) || (keysHeld() & KEY_LID) || pmShouldReset())
@@ -1467,6 +1477,8 @@ static bool advancedMenu(u16 *gfx) {
 	int selected       = s_videoMode ? ADV_TIMESTAMP : ADV_SHUTTER;
 	bool dirty         = false;
 	keysSetRepeat(14, 4);
+	bool wasMenu = s_showMenu;
+	showMenu(true);
 	uiAdvancedScreen(selected);
 	while(!pmShouldReset()) {
 		swiWaitForVBlank();
@@ -1579,6 +1591,7 @@ static bool advancedMenu(u16 *gfx) {
 	}
 	if(dirty)
 		cfgSave();
+	showMenu(wasMenu);
 	return exitRequested;
 }
 
@@ -1589,7 +1602,11 @@ static bool uiConfirm(const char *msg) {
 	uiSmall(62, 88, "moves to SD trash", UI_DIM);
 	uiSmall(48, 112, "B cancel", UI_DIM);
 	uiSmall(156, 112, "A delete", UI_ALERT);
-	return confirmAB();
+	bool wasMenu = s_showMenu;
+	showMenu(true);
+	bool yes = confirmAB();
+	showMenu(wasMenu);
+	return yes;
 }
 
 typedef struct Section {
@@ -2031,6 +2048,7 @@ int main(int argc, char **argv) {
 	u16 *gfx    = bgGetGfxPtr(bg3Main);
 	s_subGfx    = bgGetGfxPtr(bg3Sub);
 
+	showMenu(false);
 	uiHeader("Camera");
 	uiStatus("Starting camera...");
 
@@ -2146,11 +2164,15 @@ int main(int argc, char **argv) {
 			if(pressed & KEY_TOUCH) {
 				touchPosition touch;
 				touchRead(&touch);
-				pressed |= uiCameraTap(touch.px, touch.py, fatInited);
+				if(s_showMenu)
+					pressed |= uiCameraTap(touch.px, touch.py, fatInited);
 			}
 		} while(!pressed);
 
-		if(pressed & KEY_A) {
+		if(pressed & KEY_B) {
+			// Toggle between picture and menu
+			showMenu(!s_showMenu);
+		} else if(pressed & KEY_A) {
 			// Switch camera
 			camera   = camera == CAM_INNER ? CAM_OUTER : CAM_INNER;
 			s_camera = camera;
